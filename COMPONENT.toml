@@ -1,0 +1,17 @@
+[component]
+name = "SigmaOS-devscripts"
+tier = 2
+stability = "scaffold"
+language = "rust"
+license = "GPL-3.0-or-later"
+description = "SigmaOS package maintainer & QA automation toolkit (debuild, dch, uscan, debclean, wrap-and-sort, licensecheck)"
+upstream = []
+
+[contract]
+provides = ["devscripts","debuild" "dch","uscan" "debclean","wrap-and-sort"]
+depends_on = ["SigmaOS-dpkg-dev","SigmaOS-packages"]
+
+[maturity]
+status = "Scaffold"
+test_evidence = "Compiles and passes AAA unit tests"
+next_milestone = "Hardware and runtime integration"
