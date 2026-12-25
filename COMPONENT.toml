@@ -1,17 +1,17 @@
 [component]
 name = "SigmaOS-devscripts"
 tier = 2
-stability = "scaffold"
+stability = "beta"
 language = "rust"
 license = "GPL-3.0-or-later"
 description = "SigmaOS package maintainer & QA automation toolkit (debuild, dch, uscan, debclean, wrap-and-sort, licensecheck)"
 upstream = []
 
 [contract]
-provides = ["devscripts","debuild" "dch","uscan" "debclean","wrap-and-sort"]
-depends_on = ["SigmaOS-dpkg-dev","SigmaOS-packages"]
+provides = ["devscripts", "debuild", "dch", "uscan", "debclean", "wrap-and-sort"]
+depends_on = ["SigmaOS-dpkg-dev", "SigmaOS-packages"]
 
 [maturity]
-status = "Scaffold"
-test_evidence = "Compiles and passes AAA unit tests"
-next_milestone = "Hardware and runtime integration"
+status = "Implemented"
+test_evidence = "cargo test --offline (6 AAA integration tests: dch pinned-suite enforcement, wrap-and-sort deduplication, licensecheck SPDX scanning, debclean dry-run/apply, uscan watch v4 + version comparison, debuild QA plan + traversal guard)"
+next_milestone = "Integrate debuild QA gate into SigmaOS-ISO package verification hooks"

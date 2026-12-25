@@ -1,445 +1,371 @@
-//! SigmaOS-devscripts — SigmaOS package maintainer & QA automation toolkit (debuild, dch, uscan, debclean, wrap-and-sort, licensecheck)
-//!
-//! Part of the SigmaOS multi-repository component ecosystem. This crate
-//! declares its interface in `COMPONENT.toml` (`provides` / `depends_on`).
-
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-/// Errors raised by this component.
-#[derive(Debug, thiserror::Error)]
-pub enum ComponentError {
-    /// The requested operation is not supported by this component yet.
-    #[error("unsupported operation: {0}")]
-    Unsupported(&'static str),
-    /// A component with this name is already registered.
-    #[error("duplicate component: {0}")]
-    Duplicate(String),
-    /// A declared dependency is not present in the registry.
-    #[error("missing dependency '{dep}' required by '{component}'")]
-    MissingDependency {
-        /// The component that declared the dependency.
-        component: String,
-        /// The dependency name that could not be resolved.
-        dep: String,
-    },
-    /// The declared dependencies form a cycle and cannot be ordered.
-    #[error("dependency cycle detected involving '{0}'")]
-    DependencyCycle(String),
-    /// The named component is not registered.
-    #[error("unknown component: {0}")]
-    UnknownComponent(String),
+//! SigmaOS package maintainer & QA automation toolkit (`SigmaOS-devscripts`).
+//!
+//! Provides deterministic implementations of `dch` (changelog entry management),
+//! `wrap-and-sort` (control dependency sorting), `licensecheck` (SPDX header
+//! scanning), `debclean` (safe build-artifact cleanup), `uscan` (watch-file
+//! parsing & version comparison), and `debuild` (unified QA/build planning).
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use thiserror::Error;
+
+/// Errors returned by `SigmaOS-devscripts` operations.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum DevscriptsError {
+    /// Input path contains traversal (`..`) or escapes the allowed root.
+    #[error("unsafe path rejected: {0}")]
+    UnsafePath(String),
+
+    /// Floating suite name (e.g. `stable`, `testing`) is disallowed.
+    #[error("floating suite '{0}' is disallowed; use a pinned suite")]
+    FloatingSuite(String),
+
+    /// Validation or syntax error.
+    #[error("validation error: {0}")]
+    Validation(String),
+
+    /// I/O error during file inspection or update.
+    #[error("I/O error: {0}")]
+    Io(String),
 }
 
-/// Result alias for component operations.
-pub type ComponentResult<T> = Result<T, ComponentError>;
+/// Floating suite names rejected for reproducible builds.
+pub const FLOATING_SUITES: &[&str] = &["stable", "testing", "oldstable", "oldoldstable"];
 
-/// The lifecycle contract every SigmaOS component fulfils.
+/// Recognized license classification from `licensecheck`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LicenseFinding {
+    /// Relative path inside scanned root.
+    pub file: String,
+    /// Detected license identifier (`GPL-3.0-or-later`, `MIT`, `Apache-2.0`, etc.).
+    pub license: String,
+}
+
+/// Parsed watch-file rule (`version=4`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchRule {
+    /// Watch format version (must be 4 or 5).
+    pub format_version: u8,
+    /// Base URL pattern.
+    pub base_url: String,
+    /// Version capture pattern.
+    pub pattern: String,
+}
+
+/// Result of a `debclean` scan or cleanup pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CleanReport {
+    /// Target paths identified for cleanup.
+    pub targets: Vec<PathBuf>,
+    /// Whether this was a dry-run.
+    pub dry_run: bool,
+    /// Number of targets removed (0 in dry-run).
+    pub removed_count: usize,
+}
+
+/// Validate that a path contains no `..` parent traversal.
+pub fn validate_safe_path(path: &Path) -> Result<(), DevscriptsError> {
+    for comp in path.components() {
+        if matches!(comp, Component::ParentDir) {
+            return Err(DevscriptsError::UnsafePath(path.display().to_string()));
+        }
+    }
+    Ok(())
+}
+
+/// Validate a pinned suite name, rejecting floating suites.
+pub fn validate_suite(suite: &str) -> Result<(), DevscriptsError> {
+    let trimmed = suite.trim();
+    if trimmed.is_empty() {
+        return Err(DevscriptsError::Validation("suite cannot be empty".into()));
+    }
+    if FLOATING_SUITES.contains(&trimmed) {
+        return Err(DevscriptsError::FloatingSuite(trimmed.to_string()));
+    }
+    Ok(())
+}
+
+/// Parameters for a new changelog entry (`dch`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangelogEntry<'a> {
+    /// Package name.
+    pub package: &'a str,
+    /// Package version.
+    pub version: &'a str,
+    /// Target pinned suite.
+    pub suite: &'a str,
+    /// Upload urgency.
+    pub urgency: &'a str,
+    /// Changelog bullet message.
+    pub message: &'a str,
+    /// Maintainer identity (`Name <email>`).
+    pub maintainer: &'a str,
+    /// RFC 2822 timestamp string.
+    pub timestamp: &'a str,
+}
+
+/// Prepend a new changelog entry (`dch`) to existing changelog text.
+pub fn prepend_changelog_entry(
+    existing: &str,
+    entry_spec: &ChangelogEntry<'_>,
+) -> Result<String, DevscriptsError> {
+    if entry_spec.package.trim().len() < 2 {
+        return Err(DevscriptsError::Validation(
+            "package name must be at least 2 characters".into(),
+        ));
+    }
+    if entry_spec.version.trim().is_empty() {
+        return Err(DevscriptsError::Validation(
+            "version cannot be empty".into(),
+        ));
+    }
+    validate_suite(entry_spec.suite)?;
+    if entry_spec.message.trim().is_empty() {
+        return Err(DevscriptsError::Validation(
+            "changelog message cannot be empty".into(),
+        ));
+    }
+
+    let entry = format!(
+        "{pkg} ({ver}) {suite}; urgency={urg}\n\n  * {msg}\n\n -- {maint}  {ts}\n",
+        pkg = entry_spec.package.trim(),
+        ver = entry_spec.version.trim(),
+        suite = entry_spec.suite.trim(),
+        urg = entry_spec.urgency.trim(),
+        msg = entry_spec.message.trim(),
+        maint = entry_spec.maintainer.trim(),
+        ts = entry_spec.timestamp.trim()
+    );
+
+    if existing.trim().is_empty() {
+        Ok(entry)
+    } else {
+        Ok(format!("{entry}\n{existing}"))
+    }
+}
+
+/// Sort and deduplicate comma-separated dependency lists in a `control` file (`wrap-and-sort`).
 ///
-/// Depending on this trait (rather than a concrete type) is what lets the hub
-/// and other components treat any component polymorphically — interface
-/// segregation + dependency inversion in one place.
-pub trait ComponentLifecycle {
-    /// Initialise the component. Returns `Ok(())` once ready.
-    fn init(&mut self) -> ComponentResult<()>;
-    /// Run the component's primary operation.
-    fn run(&self) -> ComponentResult<()>;
-    /// Release resources. Must be idempotent and safe to call when not ready.
-    fn shutdown(&mut self) -> ComponentResult<()>;
-    /// Whether the component has completed [`ComponentLifecycle::init`].
-    fn is_ready(&self) -> bool;
-}
-
-/// A handle to an initialised component instance.
-#[derive(Debug, Default, Clone)]
-pub struct Component {
-    initialised: bool,
-}
-
-impl Component {
-    /// Create a new, uninitialised component handle.
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-impl ComponentLifecycle for Component {
-    fn init(&mut self) -> ComponentResult<()> {
-        self.initialised = true;
-        Ok(())
-    }
-
-    fn run(&self) -> ComponentResult<()> {
-        if !self.initialised {
-            return Err(ComponentError::Unsupported("not initialised"));
-        }
-        Ok(())
-    }
-
-    fn shutdown(&mut self) -> ComponentResult<()> {
-        self.initialised = false;
-        Ok(())
-    }
-
-    fn is_ready(&self) -> bool {
-        self.initialised
-    }
-}
-
-/// Owns a set of [`ComponentLifecycle`] implementations and drives them in
-/// dependency order.
-///
-/// The registry only ever sees trait objects (`Box<dyn ComponentLifecycle>`),
-/// so any component — including components from other repositories — can be
-/// composed without the registry knowing their concrete types (dependency
-/// inversion). `init_all` topologically sorts by declared dependencies and
-/// `shutdown_all` tears down in reverse order; both fail fast on missing
-/// dependencies or cycles rather than booting a half-wired system.
-#[derive(Default)]
-pub struct ComponentRegistry {
-    /// name -> component instance
-    components: std::collections::BTreeMap<String, Box<dyn ComponentLifecycle>>,
-    /// name -> names this component declared it depends on
-    dependencies: std::collections::BTreeMap<String, Vec<String>>,
-}
-
-impl ComponentRegistry {
-    /// Create an empty registry.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Register `component` under `name`.
-    ///
-    /// `depends_on` lists the *names* of other components that must be
-    /// initialised first. Dependencies may be registered after this call —
-    /// ordering is resolved lazily by [`ComponentRegistry::init_all`].
-    pub fn register(
-        &mut self,
-        name: impl Into<String>,
-        depends_on: &[&str],
-        component: impl ComponentLifecycle + 'static,
-    ) -> ComponentResult<()> {
-        let name = name.into();
-        if self.components.contains_key(&name) {
-            return Err(ComponentError::Duplicate(name));
-        }
-        self.dependencies.insert(
-            name.clone(),
-            depends_on.iter().map(|d| (*d).to_string()).collect(),
-        );
-        self.components.insert(name, Box::new(component));
-        Ok(())
-    }
-
-    /// Borrow a registered component by name.
-    pub fn get(&self, name: &str) -> Option<&dyn ComponentLifecycle> {
-        self.components.get(name).map(|c| c.as_ref())
-    }
-
-    /// Number of registered components.
-    pub fn len(&self) -> usize {
-        self.components.len()
-    }
-
-    /// Whether the registry is empty.
-    pub fn is_empty(&self) -> bool {
-        self.components.is_empty()
-    }
-
-    /// Compute dependency-safe init order via DFS with cycle detection.
-    fn init_order(&self) -> ComponentResult<Vec<String>> {
-        let mut order = Vec::with_capacity(self.components.len());
-        let mut state: std::collections::BTreeMap<&str, u8> =
-            std::collections::BTreeMap::new(); // 0=unvisited 1=in-stack 2=done
-
-        fn visit<'a>(
-            name: &'a str,
-            deps: &'a std::collections::BTreeMap<String, Vec<String>>,
-            state: &mut std::collections::BTreeMap<&'a str, u8>,
-            order: &mut Vec<String>,
-        ) -> ComponentResult<()> {
-            match state.get(name).copied().unwrap_or(0) {
-                2 => return Ok(()),
-                1 => return Err(ComponentError::DependencyCycle(name.to_string())),
-                _ => {}
-            }
-            state.insert(name, 1);
-            if let Some(list) = deps.get(name) {
-                for dep in list {
-                    if !deps.contains_key(dep) {
-                        return Err(ComponentError::MissingDependency {
-                            component: name.to_string(),
-                            dep: dep.clone(),
-                        });
-                    }
-                    visit(dep, deps, state, order)?;
-                }
-            }
-            state.insert(name, 2);
-            order.push(name.to_string());
-            Ok(())
-        }
-
-        for name in self.components.keys() {
-            visit(name, &self.dependencies, &mut state, &mut order)?;
-        }
-        Ok(order)
-    }
-
-    /// Initialise every component in dependency order.
-    ///
-    /// Fails fast: if any component fails to init, already-initialised
-    /// components are shut down (reverse order) before the error returns,
-    /// so the registry never reports a half-ready fleet.
-    pub fn init_all(&mut self) -> ComponentResult<()> {
-        let order = self.init_order()?;
-        let mut done = 0usize;
-        for name in &order {
-            if let Some(c) = self.components.get_mut(name) {
-                if let Err(e) = c.init() {
-                    // Roll back what we started, newest first.
-                    for prev in order[..done].iter().rev() {
-                        if let Some(p) = self.components.get_mut(prev) {
-                            let _ = p.shutdown();
-                        }
-                    }
-                    return Err(e);
-                }
-                done += 1;
-            }
-        }
-        Ok(())
-    }
-
-    /// Shut down every component in reverse dependency order.
-    ///
-    /// Individual shutdown failures are collected and reported as
-    /// [`ComponentError::Unsupported`]; shutdown is best-effort because a
-    /// component may already be partially torn down.
-    pub fn shutdown_all(&mut self) -> ComponentResult<()> {
-        let order = self.init_order()?;
-        let mut first_err = None;
-        for name in order.iter().rev() {
-            if let Some(c) = self.components.get_mut(name) {
-                if let Err(e) = c.shutdown() {
-                    if first_err.is_none() {
-                        first_err = Some(e);
+/// Regular packages are sorted lexicographically first, followed by `${...}` substvars.
+pub fn wrap_and_sort_control(input: &str) -> String {
+    let mut out_lines: Vec<String> = Vec::new();
+    for line in input.lines() {
+        if let Some((key, val)) = line.split_once(':') {
+            let k_trim = key.trim();
+            if matches!(
+                k_trim,
+                "Build-Depends" | "Build-Depends-Indep" | "Depends" | "Recommends" | "Suggests"
+            ) {
+                let mut normal = BTreeSet::new();
+                let mut substvars = BTreeSet::new();
+                for item in val.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    if item.starts_with("${") {
+                        substvars.insert(item.to_string());
+                    } else {
+                        normal.insert(item.to_string());
                     }
                 }
+                let mut combined: Vec<String> = normal.into_iter().collect();
+                combined.extend(substvars);
+                out_lines.push(format!("{k_trim}: {}", combined.join(", ")));
+                continue;
             }
         }
-        match first_err {
-            Some(e) => Err(e),
-            None => Ok(()),
-        }
+        out_lines.push(line.to_string());
+    }
+    let mut result = out_lines.join("\n");
+    if input.ends_with('\n') {
+        result.push('\n');
+    }
+    result
+}
+
+/// Classify license text from a source file's header.
+pub fn detect_license_text(content: &str) -> &'static str {
+    if content.contains("GPL-3.0-or-later") || content.contains("GNU General Public License v3") {
+        "GPL-3.0-or-later"
+    } else if content.contains("GPL-2.0-or-later") || content.contains("GPL-2.0") {
+        "GPL-2.0"
+    } else if content.contains("Apache-2.0") {
+        "Apache-2.0"
+    } else if content.contains("BSD-3-Clause") {
+        "BSD-3-Clause"
+    } else if content.contains("MIT") {
+        "MIT"
+    } else {
+        "UNKNOWN"
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Scan a directory tree for license headers (`licensecheck`).
+pub fn scan_licenses(root: &Path) -> Result<Vec<LicenseFinding>, DevscriptsError> {
+    validate_safe_path(root)?;
+    let mut files = Vec::new();
+    collect_files_recursive(root, root, &mut files)?;
+    files.sort();
 
-    // Arrange-Act-Assert
-    #[test]
-    fn init_marks_component_ready() {
-        // Arrange
-        let mut c = Component::new();
-        assert!(!c.is_ready());
-
-        // Act
-        c.init().unwrap();
-
-        // Assert
-        assert!(c.is_ready());
-    }
-
-    #[test]
-    fn run_requires_init() {
-        // Arrange
-        let c = Component::new();
-
-        // Act
-        let res = c.run();
-
-        // Assert
-        assert!(res.is_err());
-    }
-
-    #[test]
-    fn shutdown_resets_readiness() {
-        // Arrange
-        let mut c = Component::new();
-        c.init().unwrap();
-        assert!(c.is_ready());
-
-        // Act
-        c.shutdown().unwrap();
-
-        // Assert
-        assert!(!c.is_ready());
-        assert!(c.run().is_err());
-    }
-
-    // Polymorphism: any ComponentLifecycle can be driven through the trait.
-    #[test]
-    fn lifecycle_works_through_trait_object() {
-        // Arrange
-        let mut c: Box<dyn ComponentLifecycle> = Box::new(Component::new());
-
-        // Act + Assert
-        assert!(!c.is_ready());
-        c.init().unwrap();
-        assert!(c.is_ready());
-        c.run().unwrap();
-        c.shutdown().unwrap();
-        assert!(!c.is_ready());
-    }
-
-    // ── ComponentRegistry ────────────────────────────────────────────────────
-
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    /// Test double that records lifecycle calls into a shared log.
-    struct RecordingComponent {
-        log: Rc<RefCell<Vec<String>>>,
-        tag: &'static str,
-        fail_init: bool,
-    }
-
-    impl RecordingComponent {
-        fn new(tag: &'static str, log: &Rc<RefCell<Vec<String>>>) -> Self {
-            Self { log: log.clone(), tag, fail_init: false }
-        }
-        fn failing(tag: &'static str, log: &Rc<RefCell<Vec<String>>>) -> Self {
-            Self { log: log.clone(), tag, fail_init: true }
+    let mut findings = Vec::with_capacity(files.len());
+    for rel in files {
+        let full = root.join(&rel);
+        if let Ok(text) = fs::read_to_string(&full) {
+            let head: String = text.lines().take(30).collect::<Vec<_>>().join("\n");
+            findings.push(LicenseFinding {
+                file: rel.to_string_lossy().to_string(),
+                license: detect_license_text(&head).to_string(),
+            });
         }
     }
+    Ok(findings)
+}
 
-    impl ComponentLifecycle for RecordingComponent {
-        fn init(&mut self) -> ComponentResult<()> {
-            self.log.borrow_mut().push(format!("init:{}", self.tag));
-            if self.fail_init {
-                return Err(ComponentError::Unsupported("forced init failure"));
+fn collect_files_recursive(
+    root: &Path,
+    cur: &Path,
+    out: &mut Vec<PathBuf>,
+) -> Result<(), DevscriptsError> {
+    let entries = fs::read_dir(cur).map_err(|e| DevscriptsError::Io(e.to_string()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| DevscriptsError::Io(e.to_string()))?;
+        let p = entry.path();
+        let name = entry.file_name();
+        if name == "target" || name == ".git" {
+            continue;
+        }
+        if p.is_dir() {
+            collect_files_recursive(root, &p, out)?;
+        } else if p.is_file() {
+            let rel = p
+                .strip_prefix(root)
+                .map_err(|e| DevscriptsError::Io(e.to_string()))?;
+            out.push(rel.to_path_buf());
+        }
+    }
+    Ok(())
+}
+
+/// Scan and optionally remove transient package build artifacts (`debclean`).
+pub fn clean_build_artifacts(root: &Path, dry_run: bool) -> Result<CleanReport, DevscriptsError> {
+    validate_safe_path(root)?;
+    let deb_dir = root.join("debian");
+    let mut targets = Vec::new();
+
+    if deb_dir.is_dir() {
+        for sub in ["tmp", ".debhelper", "files"] {
+            let candidate = deb_dir.join(sub);
+            if candidate.exists() {
+                targets.push(candidate);
             }
-            Ok(())
         }
-        fn run(&self) -> ComponentResult<()> {
-            Ok(())
-        }
-        fn shutdown(&mut self) -> ComponentResult<()> {
-            self.log.borrow_mut().push(format!("shutdown:{}", self.tag));
-            Ok(())
-        }
-        fn is_ready(&self) -> bool {
-            true
+        let entries = fs::read_dir(&deb_dir).map_err(|e| DevscriptsError::Io(e.to_string()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| DevscriptsError::Io(e.to_string()))?;
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.ends_with(".substvars") || name.ends_with(".debhelper.log") {
+                targets.push(entry.path());
+            }
         }
     }
+    targets.sort();
 
-    #[test]
-    fn registry_inits_in_dependency_order() {
-        // Arrange — consumer registered BEFORE its dependency to prove
-        // ordering comes from declarations, not registration sequence.
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let mut reg = ComponentRegistry::new();
-        reg.register("consumer", &["provider"], RecordingComponent::new("consumer", &log)).unwrap();
-        reg.register("provider", &[], RecordingComponent::new("provider", &log)).unwrap();
-
-        // Act
-        reg.init_all().unwrap();
-
-        // Assert
-        assert_eq!(
-            *log.borrow(),
-            vec!["init:provider".to_string(), "init:consumer".to_string()]
-        );
+    let mut removed_count = 0;
+    if !dry_run {
+        for t in &targets {
+            if t.is_dir() {
+                fs::remove_dir_all(t).map_err(|e| DevscriptsError::Io(e.to_string()))?;
+                removed_count += 1;
+            } else if t.is_file() {
+                fs::remove_file(t).map_err(|e| DevscriptsError::Io(e.to_string()))?;
+                removed_count += 1;
+            }
+        }
     }
 
-    #[test]
-    fn registry_shutdown_runs_in_reverse_order() {
-        // Arrange
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let mut reg = ComponentRegistry::new();
-        reg.register("a", &[], RecordingComponent::new("a", &log)).unwrap();
-        reg.register("b", &["a"], RecordingComponent::new("b", &log)).unwrap();
-        reg.init_all().unwrap();
-        log.borrow_mut().clear();
+    Ok(CleanReport {
+        targets,
+        dry_run,
+        removed_count,
+    })
+}
 
-        // Act
-        reg.shutdown_all().unwrap();
-
-        // Assert — b depends on a, so b shuts down first
-        assert_eq!(
-            *log.borrow(),
-            vec!["shutdown:b".to_string(), "shutdown:a".to_string()]
-        );
+/// Parse a `watch` file (`uscan`) with `version=4` header and URL/pattern rule.
+pub fn parse_watch_file(input: &str) -> Result<WatchRule, DevscriptsError> {
+    let mut version: Option<u8> = None;
+    for raw in input.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(v) = line.strip_prefix("version=") {
+            let parsed = v
+                .trim()
+                .parse::<u8>()
+                .map_err(|_| DevscriptsError::Validation(format!("invalid watch version '{v}'")))?;
+            if parsed < 4 {
+                return Err(DevscriptsError::Validation(
+                    "watch version must be >= 4".into(),
+                ));
+            }
+            version = Some(parsed);
+            continue;
+        }
+        if let Some(fv) = version {
+            let mut parts = line.split_whitespace();
+            let first = parts
+                .next()
+                .ok_or_else(|| DevscriptsError::Validation("empty watch rule line".into()))?;
+            let (base_url, pattern) = if first.starts_with("opts=") {
+                let u = parts.next().ok_or_else(|| {
+                    DevscriptsError::Validation("watch rule missing URL after opts=".into())
+                })?;
+                let p = parts.next().unwrap_or(".*").to_string();
+                (u.to_string(), p)
+            } else {
+                let p = parts.next().unwrap_or(".*").to_string();
+                (first.to_string(), p)
+            };
+            return Ok(WatchRule {
+                format_version: fv,
+                base_url,
+                pattern,
+            });
+        }
     }
+    Err(DevscriptsError::Validation(
+        "watch file missing version=4 header and rule".into(),
+    ))
+}
 
-    #[test]
-    fn registry_rejects_missing_dependency() {
-        // Arrange
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let mut reg = ComponentRegistry::new();
-        reg.register("app", &["ghost"], RecordingComponent::new("app", &log)).unwrap();
+/// Compare two dotted numeric version strings (`uscan` candidate check).
+pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
+    let parse_parts = |s: &str| -> Vec<u64> {
+        s.split(['.', '-', '~'])
+            .filter_map(|seg| seg.parse::<u64>().ok())
+            .collect()
+    };
+    let pa = parse_parts(a);
+    let pb = parse_parts(b);
+    pa.cmp(&pb)
+}
 
-        // Act
-        let res = reg.init_all();
-
-        // Assert
-        assert!(matches!(res, Err(ComponentError::MissingDependency { .. })));
+/// Plan a unified QA + build workflow (`debuild`).
+pub fn plan_debuild(root: &Path, dry_run: bool) -> Result<Vec<String>, DevscriptsError> {
+    validate_safe_path(root)?;
+    let control = root.join("debian/control");
+    if !control.is_file() {
+        return Err(DevscriptsError::Validation(format!(
+            "missing {}",
+            control.display()
+        )));
     }
-
-    #[test]
-    fn registry_rejects_dependency_cycle() {
-        // Arrange
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let mut reg = ComponentRegistry::new();
-        reg.register("x", &["y"], RecordingComponent::new("x", &log)).unwrap();
-        reg.register("y", &["x"], RecordingComponent::new("y", &log)).unwrap();
-
-        // Act
-        let res = reg.init_all();
-
-        // Assert
-        assert!(matches!(res, Err(ComponentError::DependencyCycle(_))));
-    }
-
-    #[test]
-    fn registry_rejects_duplicate_names() {
-        // Arrange
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let mut reg = ComponentRegistry::new();
-        reg.register("dup", &[], RecordingComponent::new("dup", &log)).unwrap();
-
-        // Act
-        let res = reg.register("dup", &[], RecordingComponent::new("dup2", &log));
-
-        // Assert
-        assert!(matches!(res, Err(ComponentError::Duplicate(_))));
-    }
-
-    #[test]
-    fn registry_rolls_back_partial_init_on_failure() {
-        // Arrange — provider inits fine, consumer fails: provider must be
-        // shut down so the fleet is not left half-ready.
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let mut reg = ComponentRegistry::new();
-        reg.register("provider", &[], RecordingComponent::new("provider", &log)).unwrap();
-        reg.register("consumer", &["provider"], RecordingComponent::failing("consumer", &log)).unwrap();
-
-        // Act
-        let res = reg.init_all();
-
-        // Assert
-        assert!(res.is_err());
-        assert_eq!(
-            *log.borrow(),
-            vec![
-                "init:provider".to_string(),
-                "init:consumer".to_string(),
-                "shutdown:provider".to_string(),
-            ]
-        );
-    }
+    Ok(vec![
+        format!("debclean {} (dry_run={dry_run})", root.display()),
+        format!("wrap-and-sort {}", control.display()),
+        format!("licensecheck {}", root.display()),
+        format!("sigmaos-dpkg-dev buildpackage --source {}", root.display()),
+    ])
 }
