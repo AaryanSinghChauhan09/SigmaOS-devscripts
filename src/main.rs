@@ -28,7 +28,7 @@ fn print_usage() {
          \tdebclean <dir>\n\
          \tuscan --watch <p> [--current <v> --candidate <v>]\n\
          \tdebuild <dir>\n\
-         \t--help"
+         \t--help | -V"
     );
 }
 
@@ -53,6 +53,12 @@ fn run(args: &[String]) -> Result<String, DevscriptsError> {
     let mut json_mode = false;
     let mut dry_run = true;
     let mut pos: Vec<String> = Vec::new();
+
+    if args.len() == 1 && (args[0] == "--version" || args[0] == "-V")
+        || args.iter().any(|a| a == "-V")
+    {
+        return Ok(format!("sigmaos-devscripts {}", env!("CARGO_PKG_VERSION")));
+    }
 
     for a in args {
         match a.as_str() {
