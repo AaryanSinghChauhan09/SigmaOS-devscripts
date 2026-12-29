@@ -8,10 +8,10 @@ description = "SigmaOS package maintainer & QA automation toolkit (debuild, dch,
 upstream = []
 
 [contract]
-provides = ["devscripts", "debuild", "dch", "uscan", "debclean", "wrap-and-sort", "dpkg-depcheck"]
+provides = ["devscripts", "debuild", "dch", "uscan", "debclean", "wrap-and-sort", "dpkg-depcheck", "dpkg-genbuilddeps"]
 depends_on = ["SigmaOS-dpkg-dev", "SigmaOS-packages"]
 
 [maturity]
 status = "Implemented"
-test_evidence = "cargo test --offline (17 tests: 6 lib AAA + 11 dpkg-depcheck CLI); dpkg-depcheck differential-verified vs devscripts 2.26.7 perl: 75 scenarios byte-identical (stdout/stderr/rc) covering getopt/abbrev/POSIXLY_CORRECT, -I strace-input, -a/-b/-d/-m/-l modes, features, config files, and live strace runs"
+test_evidence = "cargo test --offline (22 tests: 6 lib AAA + 11 dpkg-depcheck CLI + 5 dpkg-genbuilddeps CLI); dpkg-depcheck differential-verified vs devscripts 2.26.7 perl: 75 scenarios byte-identical (stdout/stderr/rc) covering getopt/abbrev/POSIXLY_CORRECT, -I strace-input, -a/-b/-d/-m/-l modes, features, config files, and live strace runs; dpkg-genbuilddeps differential-verified vs devscripts 2.26.7 bash wrapper: 10 scenarios byte-identical covering help/version/-x rules/build-essential/depcheck-missing paths"
 next_milestone = "Integrate debuild QA gate into SigmaOS-ISO package verification hooks"

@@ -121,7 +121,11 @@ fn strace_input_parses_used_files() {
     let _ = std::fs::remove_dir_all(&dir);
     // rc is 0 when package DB is available; accept 0 only (dpkg is a
     // hard dependency of the tool, like the perl original).
-    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("Packages used:"));
 }
