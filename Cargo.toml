@@ -19,6 +19,7 @@ crate-type = ["rlib"]
 [dependencies]
 thiserror = "1.0"
 log = "0.4"
+regex = "1"
 
 [dev-dependencies]
 pretty_assertions = "1.4"
