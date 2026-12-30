@@ -76,7 +76,7 @@ Architecture: ${ARCH}
 Maintainer: SigmaOS Contributors <sigmaos@users.noreply.github.com>
 Section: utils
 Priority: optional
-Depends: dpkg
+Depends: libc6, dpkg (>= 1.19.0)
 Description: SigmaOS devscripts ports (sigmaos-dpkg-depcheck, sigmaos-dpkg-genbuilddeps)
  Faithful SigmaOS ports of the Debian devscripts dpkg-depcheck
  and dpkg-genbuilddeps maintainer tools, installed under
