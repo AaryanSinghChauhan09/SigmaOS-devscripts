@@ -11,7 +11,7 @@ Apply this skill when aligning `SigmaOS-devscripts` (`Package Management & Distr
 
 - **Debian Benchmark:** Debian `trixie` `dpkg`, `apt` 3.0 EDSP, `deb822` `.sources` with `signed-by=`, `sbuild`, `piuparts`, `autopkgtest`, and `SOURCE_DATE_EPOCH`
 - **Linux Mint Benchmark:** Arch `pacman`/`libalpm`, Mint `mintupdate`/`apt-mint`, Fedora `dnf5`/`rpm-ostree`, Gentoo `portage`/`USE` flags, and CachyOS `x86-64-v3` repo tuning
-- **Contract:** `provides`: `devscripts`, `debuild`, `dch`, `uscan`, `debclean`, `wrap-and-sort` · `depends_on`: `SigmaOS-dpkg-dev`, `SigmaOS-packages`
+- **Contract:** `provides`: `devscripts`, `debuild`, `dch`, `uscan`, `debclean`, `wrap-and-sort`, `dpkg-depcheck`, `dpkg-genbuilddeps` · `depends_on`: `SigmaOS-dpkg-dev`, `SigmaOS-packages`
 
 ## 2. Debian-Derived Engineering Practices
 
@@ -39,6 +39,7 @@ Apply this skill when aligning `SigmaOS-devscripts` (`Package Management & Distr
 - Never use `apt-key` or floating `stable`; reject path traversal (`..`), enforce checksum/signature verification, and use atomic state updates.
 - Follow Debian Policy / `usrmerge` FHS paths (`/usr/bin`, `/usr/lib`, `/etc/sigmaos`) and support `SOURCE_DATE_EPOCH` for reproducible builds.
 - Use `deb822` `.sources` with `signed-by=` keyrings (never `apt-key`) and pin `trixie` (never floating `stable`).
+- **Overlay `.deb` contract:** components that ship binaries must provide `debian/changelog` + `debian/copyright` (DEP-5) + `scripts/build-deb.sh` (`--output=DIR`, `--debug`; version from first `debian/changelog` stanza; payload under `/usr/bin` + `/usr/share/doc/<pkg>/`; `Depends: libc6` minimum) and register in `SigmaOS-pkgs-deb/tests/smoke-debs.sh`. Payload binaries MUST be `sigmaos-`-prefixed — never the upstream tool name (file-collision with real Debian packages; precedent: `sigmaos-devscripts` rename). Full contract: `sigmaos-pkgs-deb-maintenance` skill.
 - **SigmaOS Identity Only:** Never emit external distro or upstream project names in shipped code, CLI `--help`/`--version`, UI, `README.md`, `STATUS.md`, or `wiki/Home.md` (internal parity docs/skills may reference benchmarks).
 - Keep `COMPONENT.toml` and `tools-sigmaos.sh` synchronized with `SigmaOS/COMPONENTS.toml`.
 
