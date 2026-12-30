@@ -1,0 +1,6 @@
+sigmaos-devscripts (0.1.0-1) UNRELEASED; urgency=medium
+
+  * Initial Debian packaging for the SigmaOS devscripts ports
+    (sigmaos-dpkg-depcheck, sigmaos-dpkg-genbuilddeps).
+
+ -- SigmaOS Contributors <sigmaos@users.noreply.github.com>  Mon, 29 Dec 2025 00:00:00 +0000

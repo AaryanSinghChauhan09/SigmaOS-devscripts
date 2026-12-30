@@ -7,7 +7,7 @@
 use std::process::Command;
 
 fn depcheck(args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_dpkg-depcheck"))
+    Command::new(env!("CARGO_BIN_EXE_sigmaos-dpkg-depcheck"))
         .args(args)
         .output()
         .expect("spawn dpkg-depcheck")

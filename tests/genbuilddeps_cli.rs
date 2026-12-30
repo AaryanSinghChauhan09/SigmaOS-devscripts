@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn genbuilddeps(args: &[&str], cwd: &std::path::Path) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_dpkg-genbuilddeps"))
+    Command::new(env!("CARGO_BIN_EXE_sigmaos-dpkg-genbuilddeps"))
         .args(args)
         .current_dir(cwd)
         .output()
@@ -60,7 +60,7 @@ fn version_reports_wrapper_then_depcheck() {
     let mut cmd_env = std::collections::HashMap::new();
     cmd_env.insert("PATH", "/nonexistent".to_string());
     // Act
-    let out = Command::new(env!("CARGO_BIN_EXE_dpkg-genbuilddeps"))
+    let out = Command::new(env!("CARGO_BIN_EXE_sigmaos-dpkg-genbuilddeps"))
         .arg("--version")
         .current_dir(&dir)
         .env_clear()

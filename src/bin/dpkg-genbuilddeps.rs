@@ -8,6 +8,22 @@ use std::env;
 use std::path::Path;
 use std::process::{exit, Command};
 
+/// Resolve the depcheck binary: SigmaOS ships the ported tool as
+/// `sigmaos-dpkg-depcheck`; fall back to a system `dpkg-depcheck`
+/// (upstream wrapper semantics) when the SigmaOS name is absent.
+fn depcheck_command() -> Command {
+    if Command::new("sigmaos-dpkg-depcheck")
+        .arg("--version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok()
+    {
+        return Command::new("sigmaos-dpkg-depcheck");
+    }
+    Command::new("dpkg-depcheck")
+}
+
 fn main() {
     let argv0 = env::args()
         .next()
@@ -39,7 +55,7 @@ fn main() {
                 println!("{progname} wrapper for dpkg-depcheck:");
                 // set -e: a failing dpkg-depcheck aborts with its status;
                 // on success the script still exits 1.
-                match Command::new("dpkg-depcheck").arg("--version").status() {
+                match depcheck_command().arg("--version").status() {
                     Ok(s) if s.success() => exit(1),
                     Ok(s) => exit(s.code().unwrap_or(1)),
                     Err(_) => {
@@ -92,7 +108,7 @@ fn main() {
     }
 
     eprintln!("Warning: if this program hangs, kill it and read the manpage!");
-    match Command::new("dpkg-depcheck")
+    match depcheck_command()
         .arg("-b")
         .arg("dpkg-buildpackage")
         .arg("-us")

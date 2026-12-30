@@ -10,6 +10,7 @@ license = "GPL-3.0-or-later"
 keywords = ["sigmaos", "os", "systems"]
 categories = ["os"]
 publish = false
+autobins = false
 
 [lib]
 name = "sigmaos_devscripts_lib"
@@ -31,3 +32,11 @@ default = []
 opt-level = 3
 lto = true
 codegen-units = 1
+
+[[bin]]
+name = "sigmaos-dpkg-depcheck"
+path = "src/bin/dpkg-depcheck.rs"
+
+[[bin]]
+name = "sigmaos-dpkg-genbuilddeps"
+path = "src/bin/dpkg-genbuilddeps.rs"
