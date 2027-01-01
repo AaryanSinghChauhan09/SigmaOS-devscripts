@@ -8,26 +8,26 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-devscripts
 - **Description:** SigmaOS package maintainer & QA automation toolkit (debuild, dch, uscan, debclean, wrap-and-sort, licensecheck)
-- **Implementation:** Rust — 3 source file(s), ~741 LOC
+- **Implementation:** Rust — 7 source file(s), ~2904 LOC + 2 shell script(s), ~187 LOC
 - **Language:** rust · **Maturity:** Implemented
 - **Tests:** `tests/` present · **CI workflows:** 1
-- **Last commit:** chore: scaffold SigmaOS-devscripts component (2026-12-25)
-- **Working tree:** 12 uncommitted change(s)
+- **Last commit:** docs(wiki): add _Sidebar.md navigation generated from wiki pages (2027-01-01)
+- **Working tree:** clean
 
 ## Connection status
 
 - **Origin:** https://github.com/AaryanSinghChauhan09/SigmaOS-devscripts.git
 - **Unpushed commits:** 0
-- **Registry:** NOT in COMPONENTS.toml
-- **Interconnect:** **MISSING** `tools-sigmaos.sh`
-- **Provides:** devscripts, debuild, dch, uscan, debclean, wrap-and-sort
+- **Registry:** declared in COMPONENTS.toml
+- **Interconnect:** `tools-sigmaos.sh` present
+- **Provides:** devscripts, debuild, dch, uscan, debclean, wrap-and-sort, dpkg-depcheck, dpkg-genbuilddeps
 - **Depends on:** SigmaOS-dpkg-dev, SigmaOS-packages
 
 ## What's next
 
 - **Declared maturity:** `Implemented`
 - **Next milestone:** Integrate debuild QA gate into SigmaOS-ISO package verification hooks
-- **Test evidence:** cargo test --offline (6 AAA integration tests: dch pinned-suite enforcement, wrap-and-sort deduplication, licensecheck SPDX scanning, debclean dry-run/apply, uscan watch v4 + version comparison, debuild QA plan + traversal guard)
+- **Test evidence:** cargo test --offline (22 tests: 6 lib AAA + 11 dpkg-depcheck CLI + 5 dpkg-genbuilddeps CLI); dpkg-depcheck differential-verified vs devscripts 2.26.7 perl: 75 scenarios byte-identical (stdout/stderr/rc) covering getopt/abbrev/POSIXLY_CORRECT, -I strace-input, -a/-b/-d/-m/-l modes, features, config files, and live strace runs; dpkg-genbuilddeps differential-verified vs devscripts 2.26.7 bash wrapper: 10 scenarios byte-identical covering help/version/-x rules/build-essential/depcheck-missing paths
 - Declared next milestone: Integrate debuild QA gate into SigmaOS-ISO package verification hooks
 - Harden edge cases, extend differential tests against the reference behavior, and wire the component into the ISO image / dependent suites.
 - Agent entry points: `AGENTS.md` (rules), `STATUS.md` (current state + fleet connections), `COMPONENT.toml` (contract), `wiki/` (full docs).
