@@ -1,6 +1,6 @@
 ## SigmaOS-devscripts
 
-- [Home](Home.md) — SigmaOS-devscripts Wiki
+- [Home](Home.md)
 - [DEVSCRIPTS_Wiki](DEVSCRIPTS_Wiki.md) — SigmaOS-devscripts Component Wiki
 - [Regression-matrix](Regression-matrix.md) — SigmaOS-devscripts — Regression Matrix
 - [SIGMAOS-DEVSCRIPTS_Wiki](SIGMAOS-DEVSCRIPTS_Wiki.md) — SigmaOS-SigmaOS-devscripts Component Wiki
